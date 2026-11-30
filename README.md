@@ -20,9 +20,6 @@ a reliable improvement.
 evaluation, supply your own images and annotations. The included annotations match the
 original photos only. `report/report.tex` also needs those three example figures to compile.
 
-An AI assistant (Claude) wrote the code and report draft, drafted the annotations and helped
-analyse and adjust the scoring.
-
 ## Files
 | File | Role |
 |---|---|
