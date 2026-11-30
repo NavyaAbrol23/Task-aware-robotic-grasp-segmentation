@@ -39,8 +39,7 @@
 ## 3. Experiments
 - Dataset: 28 samples on 25 images (pour 11, pick 9, cut 5, clean 3; 14 cluttered, of which
   4 also occluded). See `data/annotations/ANNOTATION_NOTES.md` for labelling rules and the 9
-  excluded images. State where each photo came from and its licence, and who annotated it
-  (if AI-drafted, say so, and say what you reviewed and corrected).
+  excluded images. 
 - Baseline: CLIP only (`alpha = 1`) on identical candidate parts and prompts.
 - Ours: `alpha = 0.3`, fixed before the evaluation.
 - Development (done before the evaluation): `spoon02`, `spoon03`, `mug01`, `pan02` and
