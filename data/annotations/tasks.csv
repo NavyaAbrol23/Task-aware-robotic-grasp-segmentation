@@ -1,0 +1,29 @@
+image,task,subset
+bottle01.jpg,pour from the bottle,
+bottle02.jpg,pour from the bottle,
+bottle03.jpeg,pour from the bottle,
+clutter01.jpg,cut with the blue utility knife,cluttered
+clutter02.jpg,pick up the yellow screwdriver,cluttered;occluded
+clutter03.jpg,pick up the hammer,cluttered;occluded
+clutter04.jpg,pour from the water bottle,cluttered
+clutter05.jpeg,pour from the red frying pan,cluttered;occluded
+clutter06.jpeg,pour from the oil bottle,cluttered;occluded
+hammer01.jpg,pick up the hammer,
+hammer02.jpg,pick up the hammer,
+hammer04.jpeg,pick up the hammer,cluttered
+knife01.jpg,cut with the knife,
+knife02.jpeg,cut with the knife,
+knife03.jpg,cut with the knife,
+knife04.jpg,cut with the knife,
+mug02.jpg,pour from the red mug,cluttered
+mug02.jpg,clean the red mug,cluttered
+mug03.jpg,pour from the mug,
+mug05.jpg,pour from the mug,
+pan01.jpeg,pour from the frying pan,
+pan01.jpeg,clean the frying pan,
+pan03.jpeg,pour from the frying pan,cluttered
+pan03.jpeg,clean the frying pan,cluttered
+screwdriver02.jpg,pick up the screwdriver,cluttered
+screwdriver03.jpg,pick up the screwdriver,cluttered
+spoon01.jpg,pick up the spoon,
+spoon04.jpg,pick up the wooden spatula,cluttered

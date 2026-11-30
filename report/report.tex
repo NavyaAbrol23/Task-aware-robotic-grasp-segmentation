@@ -1,0 +1,311 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath,graphicx,booktabs,float,caption}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figures/}}
+
+% ---------- FILL THESE IN ----------
+\newcommand{\studentname}{[Your name]}
+\newcommand{\studentid}{[Roll number]}
+\newcommand{\coursename}{[Course name and code]}
+\newcommand{\photosources}{[State where each photograph came from and its licence]}
+% -----------------------------------
+
+\title{Task-Aware Affordance Segmentation\\for Robotic Grasping (Light Version)}
+\author{\studentname\ (\studentid)\\ \coursename}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Given an image and a task such as ``pour from the mug'', the system returns an object mask,
+a grasp region, an affordance heatmap and a 2D grasp point. It uses pretrained OWL-ViT,
+SAM and CLIP models without training. The contribution studied here is a hand-designed
+geometry score that is fused with CLIP. On 28 image--task samples, mean IoU was 0.328 with
+geometry and 0.292 with CLIP alone, while grasp-point accuracy was 0.500 for both. The 95\%
+bootstrap interval of the mean IoU difference includes zero, so the experiment does not show
+a reliable improvement. Ranking was the largest failure group.
+\end{abstract}
+
+\section{Introduction}
+Object detection says where an object is, but not where it should be held. The suitable region
+depends on the object and the task. This project is an application of detection and
+segmentation to this problem.
+
+\textbf{Input:} an RGB image and a task sentence. \textbf{Output:} object mask, best grasp
+region, heatmap and grasp point. The scope is limited to the image plane: there is no depth,
+6-DoF grasp pose or robot execution. Only pretrained models are used, on one RTX 4060 Laptop
+GPU with 8\,GB of memory.
+
+\section{Methodology}
+The pipeline is:
+\begin{center}
+task parser $\rightarrow$ OWL-ViT $\rightarrow$ SAM $\rightarrow$ candidate parts
+$\rightarrow$ CLIP and geometry scores $\rightarrow$ fusion $\rightarrow$ grasp point
+\end{center}
+
+\subsection{Task parsing and detection}
+A rule-based parser extracts an action (pick, pour, clean, cut or use) and an object name.
+OWL-ViT~\cite{owlvit} (ViT-B/32) is queried with ``a photo of a \{object\}'' and
+``a \{object\}''. The highest-scoring box is kept if its score is at least 0.02. Images are
+downscaled so that the longer side is at most 1024 pixels.
+
+\subsection{Object and part segmentation}
+SAM ViT-B~\cite{sam} receives the box as a prompt and proposes three masks. Among those within
+0.05 of the best predicted IoU, the largest is chosen. It is clipped to the box with a 5\%
+margin, and connected components of at least 10\% of the largest one are kept.
+
+Candidate parts come from up to 32 point prompts placed on the object, mainly from a
+$12\times12$ grid over the box. Proposals are restricted to the object, filtered by predicted
+IoU ($\geq 0.70$) and relative area (4--85\%), and deduplicated with an IoU threshold of 0.75.
+Further candidates are formed as the object minus a dilated part. If fewer than three
+candidates result, overlapping slices along the principal axis are added. At least one
+candidate (in the last resort, the whole object) is always returned.
+
+\subsection{Semantic score (CLIP)}
+Each part is cropped with some surrounding context, pixels outside the part are faded towards
+white, and the crop is padded to a square. For each part name $p$ of the action, CLIP
+ViT-B/32~\cite{clip} compares the crop with ``a photo of the $p$ of a \{object\}'' and ``the
+$p$ of a \{object\} used to \{task\}''. With $c_i$ the mean cosine similarity of part $i$
+over these prompts and $k$ CLIP's logit scale,
+\begin{equation}
+S_i=\frac{\exp(k\,c_i)}{\max_j \exp(k\,c_j)} .
+\end{equation}
+$S_i$ is therefore relative: the best part of each image scores 1.
+
+\subsection{Geometry score (contribution)}
+Principal component analysis of the object's pixel coordinates gives a major and a minor axis.
+Let $t\in[0,1]$ be the mean position of a part along the major axis, $L$ the object length and
+$W$ its width (2nd to 98th percentile along the minor axis). To avoid trusting the axis of a
+compact object such as a mug, an elongation gate is used:
+\begin{equation}
+e=\mathrm{clip}\!\left(\frac{L/W-1.5}{1.5},\,0,\,1\right).
+\end{equation}
+
+\paragraph{Tip distance.} The widths of the two 15\% end bands of the object are compared. The
+thinner end is taken as the tip $t_{\mathrm{tip}}\in\{0,1\}$; this is reversed for a listed set
+of wide-headed objects (for example hammer, spoon and pan).
+\begin{equation}
+G_{\mathrm{tip}} = e\,\mathrm{clip}(a,0,1) + (1-e)\,0.5,\qquad
+a=\frac{|t-t_{\mathrm{tip}}|}{0.7}.
+\end{equation}
+If the narrower end is more than 80\% as wide as the other, $a=2\min(t,1-t)$, which penalises
+both ends.
+
+\paragraph{Thickness.} Let $w$ be twice the 95th percentile of the Euclidean distance
+transform inside the part, and $r^{*}$ the preferred relative width:
+\begin{equation}
+G_{\mathrm{width}}=\exp\!\left[-\frac12\left(\frac{\ln\big((w/L)/r^{*}\big)}{0.7}\right)^{2}\right].
+\end{equation}
+
+\paragraph{Axis position.} For elongated objects the middle is preferred:
+\begin{equation}
+G_{\mathrm{axis}} = e\,\mathrm{clip}(1-2|t-0.5|,0,1) + (1-e)\,0.5 .
+\end{equation}
+
+\paragraph{Upper-region cue.} For cleaning, with $\bar y$ the mean image row of the part and
+$y_{\mathrm{top}}, y_{\mathrm{bot}}$ the object limits,
+$G_{\mathrm{top}}=\mathrm{clip}\big(1-(\bar y-y_{\mathrm{top}})/(y_{\mathrm{bot}}-y_{\mathrm{top}}),0,1\big)$.
+It assumes an upright object.
+
+\paragraph{Task-rule table.} The geometry score $G_i$ is a weighted sum of these terms.
+\begin{table}[H]
+\centering
+\caption{Task rules.}
+\begin{tabular}{llccccc}
+\toprule
+Action & CLIP part names & Tip & Width & Axis & Top & $r^{*}$\\
+\midrule
+pick & handle, body & 0.35 & 0.45 & 0.20 & -- & 0.10\\
+pour & handle & 0.30 & 0.55 & 0.15 & -- & 0.10\\
+cut, use & handle & 0.45 & 0.35 & 0.20 & -- & 0.10\\
+clean & inside, rim & 0.20 & -- & -- & 0.80 & --\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Fusion, heatmap and grasp point}
+\begin{equation}
+F_i=\alpha S_i+(1-\alpha)G_i ,\qquad \alpha=0.3 .
+\end{equation}
+The grasp region is the part with the highest $F_i$. In the heatmap, each pixel takes the value
+of the best-ranked part covering it, followed by Gaussian smoothing. The grasp point is the
+centroid of the grasp region. If the centroid falls outside the region, as for a ring-shaped
+handle, it is moved to a nearby pixel well inside the region.
+
+\section{Experimental Setup}
+\subsection{Dataset}
+The test set has 28 image--task samples on 25 images: pour (11), pick (9), cut (5) and
+clean (3). Fourteen samples are cluttered, four of which are also occluded. Of 34 collected
+images, 9 were excluded: one unreadable file format, two collages, five with several similar
+targets or an ambiguous target, and one with no confidently identifiable screwdriver. One
+retained spatula image and one pan image appear to show the same scene.
+\textbf{Image sources:} \photosources.
+
+\subsection{Annotation}
+Grasp regions were stored as LabelMe-format polygons. Hand tools were labelled at the visible
+handle (the body for the utility knife), mugs and pans for pouring at the handle, bottles at
+the body below the shoulder, and cleaning tasks at the visible interior including the rim.
+Draft polygons were drawn by an AI assistant that also wrote the scoring code, before any model
+prediction on these images was viewed. The author approved them without corrections before the
+evaluation. This is a possible source of annotation bias.
+
+\subsection{Development and freezing}
+Five excluded images were used for development. One of them hides its handle and was not
+counted; handle regions on the other four were judged by eye. With the original settings
+($r^{*}=0.18$ or $0.15$, $\alpha=0.5$), a handle ranked first on 0 of 4 images (CLIP only:
+0 of 4; geometry only: 1 of 4). The preferred width was changed to 0.10, pans and skillets were
+added to the wide-headed list, object names were matched as whole words, and $\alpha$ was set
+to 0.3, giving 2 of 4. These values were selected on the same four images, so this is not a
+performance estimate. The method was then frozen before the evaluation. Some test objects share
+categories with the development images.
+
+\subsection{Baseline and metrics}
+The baseline is CLIP only ($\alpha=1$). It uses the same boxes, masks, candidate parts and
+prompts, so only the geometry term differs. Metrics are the mean IoU and Dice between the
+predicted and annotated grasp regions, averaged over samples; grasp-point accuracy (the point
+lies inside the annotated region); and latency per image with models already loaded. Failed
+predictions score zero. Object-mask IoU is not reported because object outlines were not
+annotated.
+
+\section{Results}
+\begin{table}[H]
+\centering
+\caption{CLIP only (Base) against CLIP with geometry (Ours, $\alpha=0.3$).}
+\begin{tabular}{lrcccccc}
+\toprule
+ & & \multicolumn{2}{c}{mIoU} & \multicolumn{2}{c}{Dice} & \multicolumn{2}{c}{Grasp accuracy}\\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(lr){7-8}
+Group & $n$ & Base & Ours & Base & Ours & Base & Ours\\
+\midrule
+All & 28 & 0.292 & 0.328 & 0.364 & 0.385 & 0.500 & 0.500\\
+\midrule
+Pour & 11 & 0.144 & 0.237 & 0.208 & 0.270 & 0.273 & 0.364\\
+Pick & 9 & 0.355 & 0.382 & 0.435 & 0.454 & 0.667 & 0.667\\
+Cut & 5 & 0.445 & 0.392 & 0.509 & 0.459 & 0.600 & 0.400\\
+Clean & 3 & 0.389 & 0.389 & 0.479 & 0.479 & 0.667 & 0.667\\
+\midrule
+Cluttered & 14 & 0.288 & 0.303 & 0.349 & 0.357 & 0.500 & 0.500\\
+Occluded & 4 & 0.006 & 0.006 & 0.013 & 0.013 & 0.250 & 0.250\\
+Untagged & 14 & 0.295 & 0.353 & 0.378 & 0.414 & 0.500 & 0.500\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Mean latency was 1.03\,s per image for the baseline and 1.09\,s for the proposed method.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{results_chart.png}
+\caption{Overall metrics and mean IoU by group.}
+\end{figure}
+
+\subsection{Reliability of the difference}
+The mean IoU difference (ours minus baseline) is $+0.036$, with a 95\% bootstrap interval of
+$[-0.042,\,+0.125]$ (20\,000 resamples of whole images). For grasp accuracy the difference is
+0.000, with interval $[-0.107,\,+0.107]$. Both include zero. IoU rose by more than 0.05 on
+four samples, fell by more than 0.05 on four, and changed by at most 0.05 on twenty.
+\textbf{The test therefore does not show that geometry reliably improves on CLIP alone.}
+
+\subsection{Qualitative results}
+The clearest gains were on a rotated mug (IoU 0.16 to 0.90) and a bottle (0.24 to 0.82). The
+pour improvement comes from these two samples and is partly offset by two mug losses.
+The largest loss was a knife (0.87 to 0.33), where the proposed method selected the handle
+together with part of the blade. These examples were chosen to illustrate gains and losses and
+are not representative of overall performance.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{win_mug03.jpg}
+\caption{Success. Left to right: ground truth, baseline, ours.}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fail_knife01.jpg}
+\caption{Loss: ours includes part of the blade. Left to right: ground truth, baseline, ours.}
+\end{figure}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fail_mug05.jpg}
+\caption{Both fail; ours selects the rim for a pouring task.
+Left to right: ground truth, baseline, ours.}
+\end{figure}
+
+\subsection{Failure analysis}
+This analysis was done after the evaluation without changing the method. Success is defined as
+IoU of at least 0.5. The baseline succeeded on 9 samples.
+\begin{table}[H]
+\centering
+\caption{Outcomes of the proposed method.}
+\begin{tabular}{lr}
+\toprule
+Outcome & Samples\\
+\midrule
+Success & 11\\
+Ranking: a candidate with IoU $\geq 0.5$ existed but was not ranked first & 10\\
+Wrong object detected & 3\\
+Detection box left out the pan handle & 2\\
+Object mask wrong or incomplete & 2\\
+\midrule
+Total & 28\\
+\bottomrule
+\end{tabular}
+\end{table}
+A candidate with IoU of at least 0.5 existed for 21 samples. Choosing the best candidate with
+knowledge of the ground truth would give a mean IoU of 0.642. This is an upper bound for
+ranking these candidates, not an achievable method. All four occluded samples failed in
+detection or masking, so that subset gives no evidence about the geometry score under
+occlusion. Two hammer masks also included nearby objects; this may distort the principal axis,
+but that effect was not tested.
+
+\subsection{Effect of $\alpha$ (post hoc)}
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\linewidth]{alpha_sweep.png}
+\caption{Sensitivity to $\alpha$ on the test set (0: geometry only; 1: CLIP only).}
+\end{figure}
+Geometry alone gave a mean IoU of 0.348 and grasp accuracy of 0.679. The second-highest mean
+IoU was 0.335 at $\alpha=0.4$. The curve is not monotonic, falling to 0.274 at $\alpha=0.1$.
+Because this sweep uses the test set, these values are not headline results, and $\alpha$ was
+not changed afterwards.
+
+\section{Limitations}
+\begin{itemize}
+\item The output is 2D, with no depth, gripper model, collision check or 6-DoF grasp.
+\item There is no metric scale: width is relative to object length, not gripper opening.
+\item Tip detection and the task rules are hand-designed heuristics.
+\item PCA is poorly suited to ring-shaped, L-shaped or strongly curved objects, and occlusion
+      changes the visible axis. The cleaning cue assumes an upright object.
+\item Preferring thin regions may work against objects normally held by a thick body.
+\item Relative CLIP scores often spread over a wider range than geometry scores, so $\alpha$
+      does not directly measure each term's influence.
+\item The test set is small, some settings were tuned on only four development images, and
+      the annotations may be biased.
+\end{itemize}
+
+\section{Conclusion and Future Work}
+A complete task-aware grasp-region pipeline was built from pretrained models, with a geometry
+score added to CLIP. Geometry gave a small, inconclusive gain in mean IoU and no gain in
+grasp-point accuracy. Since suitable candidates often existed but were ranked wrongly, the
+first improvement should be to calibrate the two scores and learn the weights on a separate,
+larger validation set. Detection in clutter, depth-based width estimation and 6-DoF grasping
+are further steps. Any change should be tested on new images, since this test set has now been
+examined.
+
+\section*{Use of AI Assistance}
+An AI assistant (Claude, by Anthropic) wrote the project code, drafted the annotation polygons,
+helped analyse and adjust the scoring, and drafted this report. The author approved the draft
+annotations without corrections.
+
+\begin{thebibliography}{9}
+\bibitem{owlvit} M. Minderer et al., ``Simple open-vocabulary object detection with vision
+transformers,'' in \emph{ECCV}, 2022.
+\bibitem{sam} A. Kirillov et al., ``Segment anything,'' in \emph{ICCV}, 2023.
+\bibitem{clip} A. Radford et al., ``Learning transferable visual models from natural language
+supervision,'' in \emph{ICML}, 2021.
+\end{thebibliography}
+
+\end{document}

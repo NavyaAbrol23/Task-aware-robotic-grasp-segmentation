@@ -1,0 +1,29 @@
+# Environment, caches and downloaded model weights
+.venv/
+.venv-labelme/
+__pycache__/
+*.pyc
+models/
+!/models.py
+
+# Photos, and anything that shows them (sources and licences not confirmed)
+data/images/
+report/figures/*
+!report/figures/results_chart.png
+!report/figures/alpha_sweep.png
+report_overleaf.zip
+
+# Generated outputs, except the measured result tables
+outputs/*
+!outputs/eval/
+outputs/eval/*
+!outputs/eval/results.md
+!outputs/eval/results.csv
+!outputs/eval/per_image.csv
+!outputs/eval/failure_analysis.csv
+!outputs/eval/alpha_sweep.csv
+
+# Personal notes and local editor settings
+VIVA_PREP.md
+.claude/
+.vscode/

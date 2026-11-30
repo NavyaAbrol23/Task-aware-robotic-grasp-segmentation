@@ -1,0 +1,31 @@
+# Task-aware affordance segmentation - Python 3.11, Windows, RTX 4060
+#
+# STEP 1: install CUDA PyTorch FIRST (PyPI's default Windows build is CPU-only):
+#   pip install torch==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cu124
+#
+# STEP 2: install everything else:
+#   pip install -r requirements.txt
+#
+# torch/torchvision are deliberately not listed below, so step 2 leaves the CUDA build alone.
+
+# Lets Python trust the Windows certificate store (needed when antivirus scans HTTPS)
+truststore==0.10.1
+
+# Models: OWL-ViT, SAM ViT-B and CLIP all load through transformers
+transformers==4.51.3
+huggingface-hub>=0.30,<1.0
+safetensors>=0.4.3
+
+# Image processing and geometry (PCA, distance transform)
+numpy==1.26.4
+opencv-python==4.11.0.86
+pillow==11.2.1
+
+# Evaluation: results table and bar chart
+pandas==2.2.3
+tabulate==0.9.0
+matplotlib==3.10.1
+
+# UI (pydantic is pinned: newer releases can break Gradio 5.29's API schema)
+gradio==5.29.0
+pydantic==2.10.6
